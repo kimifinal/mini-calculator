@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { percentage, type Operator } from '../lib/calculator';
 import { parseExpression } from '../lib/expression';
 import { useHistory } from '../composables/useHistory';
+import { useHistoryV2 } from '../composables/useHistoryV2';
 import { useMemory } from '../composables/useMemory';
 import { useTheme } from '../composables/useTheme';
 
@@ -31,9 +32,17 @@ const justEvaluated = ref(false);
 // A parser error (e.g. 10 / 0) latches the display to "Error" until cleared.
 const hasError = ref(false);
 
-// --- calculation history (UI-only; see src/composables/useHistory.ts) ---
-const { entries: historyEntries, record: recordHistory, clear: clearHistory } =
-  useHistory();
+// --- calculation history (UI-only; see src/composables/useHistory.ts + useHistoryV2.ts) ---
+// B4: useHistoryV2 wraps useHistory and adds CSV export + search while keeping
+// the useHistory contract (entries/record/clear) intact.
+const {
+  entries: historyEntries,
+  record: recordHistory,
+  clear: clearHistory,
+  searchTerm: historySearchTerm,
+  filteredEntries,
+  exportCsv,
+} = useHistoryV2();
 // The history panel is hidden by default and toggled by its button.
 const historyVisible = ref(false);
 
@@ -50,6 +59,14 @@ function toggleHistory() {
 
 function closeHistory() {
   historyVisible.value = false;
+}
+
+// --- B4: history panel enhancements ---
+function onExportCsv() {
+  const ok = exportCsv();
+  if (!ok && typeof window !== 'undefined' && window.alert) {
+    window.alert('無法匯出 CSV（瀏覽器不支援）。');
+  }
 }
 
 // --- memory keys M+ / M- / MR / MC (UI-only; see src/composables/useMemory.ts) ---
@@ -871,6 +888,15 @@ onBeforeUnmount(() => {
             </button>
             <span class="history-title">計算歷史</span>
             <button
+              class="history-export"
+              data-test="history-export-csv"
+              data-label="export-csv"
+              @click="onExportCsv()"
+              aria-label="匯出歷史為 CSV"
+            >
+              匯出 CSV
+            </button>
+            <button
               class="history-clear"
               data-test="history-clear"
               data-label="clear-history"
@@ -886,9 +912,21 @@ onBeforeUnmount(() => {
             <span class="current-expr-value">{{ displayValue }}</span>
           </div>
 
+          <!-- search bar (B4) -->
+          <div class="history-search" data-test="history-search-wrap">
+            <input
+              v-model="historySearchTerm"
+              type="text"
+              class="history-search-input"
+              data-test="history-search"
+              placeholder="搜尋歷史…"
+              aria-label="搜尋歷史"
+            />
+          </div>
+
           <ul class="history-list" data-testid="history-list">
             <li
-              v-for="(entry, i) in historyEntries"
+              v-for="(entry, i) in filteredEntries"
               :key="i"
               class="history-item"
               :data-test="'history-entry'"
@@ -897,7 +935,7 @@ onBeforeUnmount(() => {
               {{ entry }}
             </li>
           </ul>
-          <div v-if="historyEntries.length === 0" class="history-empty">尚無紀錄</div>
+          <div v-if="filteredEntries.length === 0" class="history-empty">尚無紀錄</div>
         </div>
       </div>
     </div>
@@ -1435,5 +1473,51 @@ button[data-label="( )"] {
   color: var(--md-on-surface-variant);
   text-align: center;
   font-size: 0.85rem;
+}
+
+/* B4: history search bar */
+.history-search {
+  margin-bottom: 6px;
+}
+
+.history-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--md-outline-variant);
+  background: var(--md-sc-high);
+  color: var(--md-on-surface);
+  font-size: 0.85rem;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.history-search-input::placeholder {
+  color: var(--md-on-surface-variant);
+}
+
+.history-search-input:focus {
+  border-color: var(--md-primary);
+}
+
+/* B4: CSV export button in history header */
+.history-export {
+  width: auto;
+  aspect-ratio: auto;
+  border-radius: 999px;
+  padding: 3px 14px;
+  font-size: 0.78rem;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.history-export:hover {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
 }
 </style>
