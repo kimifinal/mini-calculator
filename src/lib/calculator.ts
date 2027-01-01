@@ -4,6 +4,11 @@
  * Every layer (the Vue component, the unit tests, and the e2e tests)
  * derives its expected behaviour from this module. Fixing a bug here fixes
  * it everywhere; the UI and the tests must never re-implement arithmetic.
+ *
+ * CalcResult contract: every public operation returns either a finite
+ * number or the "Error" sentinel. Non-finite results (Infinity, -Infinity)
+ * and NaN are always converted to "Error" — including overflow from
+ * squaring, powering, or rounding-level magnitude.
  */
 
 export type Operator = '+' | '-' | '*' | '/' | '^';
@@ -16,26 +21,32 @@ export function isOperator(op: string): op is Operator {
   return (OPERATORS as readonly string[]).includes(op);
 }
 
+/** Clamp a computed value to the CalcResult contract: finite or "Error". */
+function finite(n: number): CalcResult {
+  return Number.isFinite(n) ? n : 'Error';
+}
+
 /**
  * Perform a binary operation between two operands.
  *
  * Division by zero returns the sentinel string "Error" (as required by
  * spec.md) instead of throwing. Unknown operators return "Error" as
- * well, so callers have a single non-number path.
+ * well, so callers have a single non-number path. Any non-finite result
+ * (e.g. 0^-1 = Infinity, (-2)^0.5 = NaN) also returns "Error".
  */
 export function calculate(first: number, second: number, op: Operator): CalcResult {
   switch (op) {
     case '+':
-      return first + second;
+      return finite(first + second);
     case '-':
-      return first - second;
+      return finite(first - second);
     case '*':
-      return first * second;
+      return finite(first * second);
     case '/':
       if (second === 0) return 'Error';
-      return first / second;
+      return finite(first / second);
     case '^':
-      return Math.pow(first, second);
+      return finite(Math.pow(first, second));
     default:
       return 'Error';
   }
@@ -53,17 +64,20 @@ export function percentage(n: number): number {
 
 /**
  * Square of a value: n * n. The unary operation behind the "x²" button.
+ * Overflow (e.g. 1e200² = Infinity) returns "Error".
  */
 export function square(n: number): CalcResult {
-  return n * n;
+  return finite(n * n);
 }
 
 /**
  * Square root of a value. The unary operation behind the "√" button.
- * A negative radicand has no real root, so it returns the "Error" sentinel.
+ * A negative radicand or NaN input has no real root, so it returns the
+ * "Error" sentinel.
  */
 export function sqrtOp(n: number): CalcResult {
-  return n < 0 ? 'Error' : Math.sqrt(n);
+  if (Number.isNaN(n) || n < 0) return 'Error';
+  return finite(Math.sqrt(n));
 }
 
 /**
@@ -71,5 +85,6 @@ export function sqrtOp(n: number): CalcResult {
  * Division by zero returns the "Error" sentinel, matching the binary divide.
  */
 export function reciprocal(n: number): CalcResult {
-  return n === 0 ? 'Error' : 1 / n;
+  if (n === 0) return 'Error';
+  return finite(1 / n);
 }

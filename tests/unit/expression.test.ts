@@ -77,3 +77,106 @@ describe('parseExpression()', () => {
     expect(parseExpression('1.2.3')).toBe('Error');
   });
 });
+
+// ---------------------------------------------------------------------------
+// issue #63: parser hardening — power operator, unary signs, whitespace,
+// finiteness guards. Each block below locks a previously-verified defect.
+// ---------------------------------------------------------------------------
+
+describe('parseExpression() — power operator (^)', () => {
+  it('computes 2^3=8', () => {
+    expect(parseExpression('2^3')).toBe(8);
+  });
+
+  it('is right-associative: 2^3^2=512', () => {
+    expect(parseExpression('2^3^2')).toBe(512);
+  });
+
+  it('binds tighter than *: 2*3^2=18', () => {
+    expect(parseExpression('2*3^2')).toBe(18);
+  });
+
+  it('unary minus on the LHS binds looser than ^: -5^2=-25', () => {
+    expect(parseExpression('-5^2')).toBe(-25);
+  });
+
+  it('parentheses keep the unary inside the base: (-5)^2=25', () => {
+    expect(parseExpression('(-5)^2')).toBe(25);
+  });
+
+  it('unary minus as exponent works: 2^-3=0.125', () => {
+    expect(parseExpression('2^-3')).toBe(0.125);
+  });
+
+  it('unary minus exponent with decimal base: 10^-2=0.01', () => {
+    expect(parseExpression('10^-2')).toBe(0.01);
+  });
+
+  it('chained power with unary exponent: 2^3^-1=2^(3^-1)≈1.259921049895', () => {
+    expect(parseExpression('2^3^-1')).toBe(1.259921049895);
+  });
+
+  it('fractional power of a negative base is Error: (-2)^0.5', () => {
+    expect(parseExpression('(-2)^0.5')).toBe('Error');
+  });
+
+  it('zero to a negative power is Error: 0^-1', () => {
+    expect(parseExpression('0^-1')).toBe('Error');
+  });
+
+  it('keeps JS semantics for 0^0=1', () => {
+    expect(parseExpression('0^0')).toBe(1);
+  });
+
+  it('returns Error when the rounding step overflows: 10^297', () => {
+    // Math.pow(10, 297) is finite, but *1e12 rounding overflows to Infinity.
+    expect(parseExpression('10^297')).toBe('Error');
+  });
+
+  it('returns Error on a dangling power operator: 2^', () => {
+    expect(parseExpression('2^')).toBe('Error');
+  });
+});
+
+describe('parseExpression() — unary signs', () => {
+  it('supports chained unary minus: --5=5', () => {
+    expect(parseExpression('--5')).toBe(5);
+  });
+
+  it('supports unary plus: +5=5', () => {
+    expect(parseExpression('+5')).toBe(5);
+  });
+
+  it('supports unary plus before a group: +(2+3)=5', () => {
+    expect(parseExpression('+(2+3)')).toBe(5);
+  });
+
+  it('supports unary plus after an operator: 2*+3=6', () => {
+    expect(parseExpression('2*+3')).toBe(6);
+  });
+
+  it('supports chained unary after an operator: 2*--3=6', () => {
+    expect(parseExpression('2*--3')).toBe(6);
+  });
+});
+
+describe('parseExpression() — whitespace and finiteness', () => {
+  it('skips tabs, not just spaces: \\t2+3=5', () => {
+    expect(parseExpression('\t2+3')).toBe(5);
+  });
+
+  it('skips newlines: 2+\n3=5', () => {
+    expect(parseExpression('2+\n3')).toBe(5);
+  });
+
+  it('returns Error for non-finite results: 1e308*10', () => {
+    expect(parseExpression('1e308*10')).toBe('Error');
+  });
+});
+
+describe('parseExpression() — B1 precision contract (locked, do not change)', () => {
+  it('rounds to 12 decimal places: 0.0000000000001 -> 0', () => {
+    // Known, intentional behaviour of the round-to-12 contract (#B1).
+    expect(parseExpression('0.0000000000001')).toBe(0);
+  });
+});
