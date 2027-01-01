@@ -38,8 +38,10 @@ type Token =
 // Unary signs have their own tier (3) BELOW '^' (4). On the left-hand side a
 // unary applies after '^' (-5^2 = -25); chained right-associative '^' keeps
 // grouping to the right (2^3^2 = 512). Unary tokens never run the pop loop
-// in toRPN — they are released only by ')' or the end-of-input drain — which
-// is what lets 2^-3 keep its exponent intact instead of being ejected by '^'.
+// in toRPN; they are released by ')', the end-of-input drain, or any
+// lower-precedence binary operator ('+' '-' '*' '/', prec 3 > 1/2, e.g.
+// -5+3 = -2) — never by '^' (prec 4), which is what lets 2^-3 keep its
+// exponent intact.
 const UNARY_PRECEDENCE = 3;
 
 const OPERATORS = new Set(['+', '-', '*', '/', '^']);
@@ -97,7 +99,25 @@ function tokenize(input: string): Token[] {
       if ((c === '-' || c === '+') && atOperandPos) {
         // Emit a unary sign as a standalone right-associative operator. Its
         // operand is the next token (a number or an opening paren); chained
-        // signs such as '--5' are legal.
+        // signs such as '--5' are legal. A unary sign must actually be
+        // followed by an operand start: skip any further signs/whitespace and
+        // require the next meaningful character to be a digit, '.', or '('.
+        // Otherwise the input is malformed (issue #63) — e.g. '2^(-)3' would
+        // otherwise emit an operand-less unary that later steals a
+        // neighbouring operand's value at eval time instead of returning
+        // 'Error'.
+        let j = i + 1;
+        while (
+          j < chars.length &&
+          (chars[j] === '+' || chars[j] === '-' || /\s/.test(chars[j]))
+        ) {
+          j++;
+        }
+        const next = chars[j];
+        const hasOperandStart =
+          next !== undefined &&
+          ((next >= '0' && next <= '9') || next === '.' || next === '(');
+        if (!hasOperandStart) return [];
         tokens.push({ kind: 'unary', value: c });
         i++;
         continue;
@@ -126,10 +146,14 @@ function toRPN(tokens: Token[]): Token[] | null {
     }
 
     if (t.kind === 'unary') {
-      // Unary signs never pop anything when pushed: running the pop loop
-      // here would let '^' (prec 4) eject a unary that has not yet received
-      // its right operand (2^-3 -> Error). They are released only by ')' or
-      // the end-of-input drain.
+      // Unary signs never run the pop loop when pushed. If they did, the
+      // unary's OWN pop loop would run at push time and could eject a
+      // higher-precedence '^' (prec 4 > 3) still waiting for its right
+      // operand — breaking 2^-3 (its RPN would become [2,^,3,unary(-)] and
+      // fail). Instead the unary just goes on the stack and is released by
+      // ')', the end-of-input drain, or a lower-precedence binary operator
+      // ('+' '-' '*' '/', prec 3 > 1/2); a later '^' never pops it (3 < 4),
+      // so 2^-3 keeps its exponent intact.
       ops.push(t);
       continue;
     }

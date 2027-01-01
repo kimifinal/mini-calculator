@@ -160,6 +160,110 @@ describe('parseExpression() — unary signs', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// issue #63 must-fix MF-1: an empty-paren unary like '(-)' must NOT steal a
+// neighbouring operand's value. Such input is malformed and returns 'Error';
+// the legal unary/control group below must keep evaluating correctly.
+// ---------------------------------------------------------------------------
+
+describe('parseExpression() — issue #63 MF-1: empty-paren unary is malformed', () => {
+  it("rejects '2^(-)3' instead of letting the unary steal the base (was -8)", () => {
+    expect(parseExpression('2^(-)3')).toBe('Error');
+  });
+
+  it("rejects '2^3^(-)2' instead of returning 512 (the stealth case)", () => {
+    expect(parseExpression('2^3^(-)2')).toBe('Error');
+  });
+
+  it("rejects '2*(-)3' (was -6)", () => {
+    expect(parseExpression('2*(-)3')).toBe('Error');
+  });
+
+  it("rejects '2+(-)3' (was 1)", () => {
+    expect(parseExpression('2+(-)3')).toBe('Error');
+  });
+
+  it("rejects '2-(-)3' (was -5)", () => {
+    expect(parseExpression('2-(-)3')).toBe('Error');
+  });
+
+  it("rejects '1-(-)2' (was -3)", () => {
+    expect(parseExpression('1-(-)2')).toBe('Error');
+  });
+
+  it("rejects '2^(+)3' (was 8)", () => {
+    expect(parseExpression('2^(+)3')).toBe('Error');
+  });
+
+  // Legal control group — the MF-1 guard must not misfire on these.
+  it('control: --5=5', () => {
+    expect(parseExpression('--5')).toBe(5);
+  });
+
+  it('control: +-5=-5', () => {
+    expect(parseExpression('+-5')).toBe(-5);
+  });
+
+  it('control: -+5=-5', () => {
+    expect(parseExpression('-+5')).toBe(-5);
+  });
+
+  it('control: ++5=5', () => {
+    expect(parseExpression('++5')).toBe(5);
+  });
+
+  it('control: 2^(-3)=0.125', () => {
+    expect(parseExpression('2^(-3)')).toBe(0.125);
+  });
+
+  it('control: (2+-3)=-1', () => {
+    expect(parseExpression('(2+-3)')).toBe(-1);
+  });
+
+  it('control: (-+3)=-3', () => {
+    expect(parseExpression('(-+3)')).toBe(-3);
+  });
+
+  it('control: --(3)=3', () => {
+    expect(parseExpression('--(3)')).toBe(3);
+  });
+
+  it('control: -(3)=-3', () => {
+    expect(parseExpression('-(3)')).toBe(-3);
+  });
+
+  it('control: 2*--3=6', () => {
+    expect(parseExpression('2*--3')).toBe(6);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// issue #63 nice-to-have NH-2: lock the reachable defensive branches that
+// previously had no unit coverage.
+// ---------------------------------------------------------------------------
+
+describe('parseExpression() — issue #63 NH-2: defensive branches', () => {
+  it('unary depth fail-fast: (-)5 is Error', () => {
+    expect(parseExpression('(-)5')).toBe('Error');
+  });
+
+  it('unary depth fail-fast: (+) is Error', () => {
+    expect(parseExpression('(+)')).toBe('Error');
+  });
+
+  it('binary depth fail-fast: (2+)3 is Error', () => {
+    expect(parseExpression('(2+)3')).toBe('Error');
+  });
+
+  it('dangling "(" at drain: (2+3 is Error', () => {
+    expect(parseExpression('(2+3')).toBe('Error');
+  });
+
+  it('dangling "(" at drain: (() is Error', () => {
+    expect(parseExpression('(()')).toBe('Error');
+  });
+});
+
 describe('parseExpression() — whitespace and finiteness', () => {
   it('skips tabs, not just spaces: \\t2+3=5', () => {
     expect(parseExpression('\t2+3')).toBe(5);
@@ -169,8 +273,20 @@ describe('parseExpression() — whitespace and finiteness', () => {
     expect(parseExpression('2+\n3')).toBe(5);
   });
 
-  it('returns Error for non-finite results: 1e308*10', () => {
+  // issue #63 NH-1: the old '1e308*10' case never reached the finiteness
+  // guards — tokenize rejects the character 'e' (outside the grammar) first.
+  // These two cases cover the real paths instead.
+  it('rejects characters outside the grammar: 1e308*10 (the e)', () => {
     expect(parseExpression('1e308*10')).toBe('Error');
+  });
+
+  it('returns Error for a genuinely non-finite result: 9^9^9 overflows to Infinity', () => {
+    // 9^(9^9) = 9^387420489 is far beyond Number.MAX_VALUE -> Infinity.
+    expect(parseExpression('9^9^9')).toBe('Error');
+  });
+
+  it('returns Error when finite*finite multiplication overflows: 10^200*10^200', () => {
+    expect(parseExpression('10^200*10^200')).toBe('Error');
   });
 });
 

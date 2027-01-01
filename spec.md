@@ -11,7 +11,7 @@
     - `Props`: 無
     - `Emits`: `result-calculated`
     - `Internal State`: 單一表達式字串模型 — `displayValue` (String) 即目前輸入的完整運算式；無獨立的 firstOperand / operator / mode 狀態。
-- `lib/calculator.ts`: 單值四則運算 SSOT（`calculate` / `percentage` / `square` / `sqrtOp` / `reciprocal`）；所有運算回傳有限數或 `"Error"`。
+- `lib/calculator.ts`: 單值四則運算 SSOT（`calculate` / `percentage` / `square` / `sqrtOp` / `reciprocal`）；`calculate` / `square` / `sqrtOp` / `reciprocal` 回傳有限數或 `"Error"`，`percentage` 回傳裸數字（n/100 對有限輸入恆有限，由 UI 層負責 guarding）。
 - `lib/expression.ts`: 運算式解析器（shunting-yard，支援 `+ - * / ^`、括號、一元正負號；非有限結果回 `"Error"`）。
 
 ## 邏輯與約束
