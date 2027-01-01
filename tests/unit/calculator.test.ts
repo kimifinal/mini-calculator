@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { calculate, isOperator, percentage, type Operator } from '../../src/lib/calculator';
+import {
+  calculate,
+  isOperator,
+  percentage,
+  square,
+  sqrtOp,
+  reciprocal,
+  type Operator,
+} from '../../src/lib/calculator';
 
 // The unit suite is the behavioural contract for the arithmetic in
 // src/lib/calculator.ts, which is the single source of truth for every layer.
@@ -30,6 +38,79 @@ describe('calculate()', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// issue #63: calculator hardening — power operator and the finite-number
+// contract (every public operation returns a finite number or "Error").
+// ---------------------------------------------------------------------------
+
+describe('calculate() — power and non-finite guards', () => {
+  it('raises to a power (2^3 = 8)', () => {
+    expect(calculate(2, 3, '^')).toBe(8);
+  });
+
+  it('keeps JS semantics for 0^0 = 1', () => {
+    expect(calculate(0, 0, '^')).toBe(1);
+  });
+
+  it('returns "Error" when 0^-1 overflows to Infinity', () => {
+    expect(calculate(0, -1, '^')).toBe('Error');
+  });
+
+  it('returns "Error" when (-2)^0.5 yields NaN', () => {
+    expect(calculate(-2, 0.5, '^')).toBe('Error');
+  });
+
+  it('returns "Error" when multiplication overflows to Infinity', () => {
+    expect(calculate(1e308, 10, '*')).toBe('Error');
+  });
+
+  it('returns "Error" when addition overflows to Infinity', () => {
+    expect(calculate(1e308, 1e308, '+')).toBe('Error');
+  });
+});
+
+describe('square()', () => {
+  it('squares a number (4 -> 16)', () => {
+    expect(square(4)).toBe(16);
+  });
+
+  it('handles negatives ((-3) -> 9)', () => {
+    expect(square(-3)).toBe(9);
+  });
+
+  it('returns "Error" when squaring overflows (1e200 -> Infinity)', () => {
+    expect(square(1e200)).toBe('Error');
+  });
+});
+
+describe('sqrtOp()', () => {
+  it('takes a square root (9 -> 3)', () => {
+    expect(sqrtOp(9)).toBe(3);
+  });
+
+  it('returns "Error" for a negative radicand', () => {
+    expect(sqrtOp(-1)).toBe('Error');
+  });
+
+  it('returns "Error" for NaN input', () => {
+    expect(sqrtOp(NaN)).toBe('Error');
+  });
+});
+
+describe('reciprocal()', () => {
+  it('inverts a number (4 -> 0.25)', () => {
+    expect(reciprocal(4)).toBe(0.25);
+  });
+
+  it('returns "Error" for zero', () => {
+    expect(reciprocal(0)).toBe('Error');
+  });
+
+  it('returns "Error" for NaN input', () => {
+    expect(reciprocal(NaN)).toBe('Error');
+  });
+});
+
 describe('percentage()', () => {
   it('returns a fraction of a hundred (50 -> 0.5)', () => {
     expect(percentage(50)).toBe(0.5);
@@ -45,11 +126,12 @@ describe('percentage()', () => {
 });
 
 describe('isOperator()', () => {
-  it('recognises the four supported operators', () => {
+  it('recognises the supported operators', () => {
     expect(isOperator('+')).toBe(true);
     expect(isOperator('-')).toBe(true);
     expect(isOperator('*')).toBe(true);
     expect(isOperator('/')).toBe(true);
+    expect(isOperator('^')).toBe(true);
   });
 
   it('rejects non-operators (including "%", which is unary, not binary)', () => {

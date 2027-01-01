@@ -5,10 +5,13 @@
  * Supported grammar:
  *   expr   := term (('+'|'-') term)*
  *   term   := factor (('*'|'/') factor)*
- *   factor := number | '(' expr ')'
- * A leading unary minus is allowed (e.g. "-5").
+ *   factor := number | '(' expr ')' | ('+'|'-') factor
+ * A unary sign ('+' or '-') may precede a number or a parenthesised group
+ * (e.g. "-5", "+(2+3)", "2^-3"). '^' is right-associative: 2^3^2 = 512.
+ * Chained unary signs are legal ('--5' = 5).
  *
- * Returns 'Error' for malformed input or any division by zero.
+ * Returns 'Error' for malformed input, division by zero, or any result that
+ * is not a finite number (including rounding overflow such as 10^297).
  */
 
 import type { CalcResult } from './calculator';
@@ -19,8 +22,10 @@ const PRECEDENCE: Record<string, number> = {
   '*': 2,
   '/': 2,
   // '^' (xʸ) is right-associative and binds tighter than * / so 2^3^2 =
-  // 2^(3^2). It sits just below the unary tier (UNARY_PRECEDENCE = 3), which
-  // keeps a leading unary minus the tightest binding token.
+  // 2^(3^2) = 512. It sits ABOVE the unary tier (UNARY_PRECEDENCE = 3):
+  // a leading unary sign binds looser than '^', so -5^2 = -(5^2) = -25,
+  // while a unary on the right-hand side still works (2^-3 = 0.125) because
+  // toRPN pushes unary tokens without popping anything (see toRPN below).
   '^': 4,
 };
 
@@ -30,9 +35,13 @@ type Token =
   | { kind: 'unary'; value: '-' | '+' }
   | { kind: 'paren'; open: boolean };
 
-// Unary operators bind tighter than their binary neighbours. The power
-// operator '^' (PRECEDENCE 4) is right-associative so chained powers group
-// to the right; everything else left-assoc stays at the binary tiers below it.
+// Unary signs have their own tier (3) BELOW '^' (4). On the left-hand side a
+// unary applies after '^' (-5^2 = -25); chained right-associative '^' keeps
+// grouping to the right (2^3^2 = 512). Unary tokens never run the pop loop
+// in toRPN; they are released by ')', the end-of-input drain, or any
+// lower-precedence binary operator ('+' '-' '*' '/', prec 3 > 1/2, e.g.
+// -5+3 = -2) — never by '^' (prec 4), which is what lets 2^-3 keep its
+// exponent intact.
 const UNARY_PRECEDENCE = 3;
 
 const OPERATORS = new Set(['+', '-', '*', '/', '^']);
@@ -54,7 +63,8 @@ function tokenize(input: string): Token[] {
   while (i < chars.length) {
     const c = chars[i];
 
-    if (c === ' ') {
+    // Skip any whitespace (space, tab, newline, ...), not just ASCII space.
+    if (/\s/.test(c)) {
       i++;
       continue;
     }
@@ -77,16 +87,38 @@ function tokenize(input: string): Token[] {
 
     if (OPERATORS.has(c)) {
       const prev = tokens[tokens.length - 1];
-      // A '-' is a unary sign when it starts an operand slot: at the start,
-      // or immediately after another operator / an opening paren.
+      // A sign is unary when it starts an operand slot: at the start, after
+      // another operator, after an opening paren, or after another unary
+      // sign ('--5' = 5, '2*--3' = 6).
       const atOperandPos =
-        !prev || prev.kind === 'op' || (prev.kind === 'paren' && prev.open);
+        !prev ||
+        prev.kind === 'op' ||
+        prev.kind === 'unary' ||
+        (prev.kind === 'paren' && prev.open);
 
-      if (c === '-' && atOperandPos) {
-        // A leading '-' is a unary minus: emit it as a standalone high-
-        // precedence, right-associative operator. The next token (a number
-        // or an opening paren) is its operand.
-        tokens.push({ kind: 'unary', value: '-' });
+      if ((c === '-' || c === '+') && atOperandPos) {
+        // Emit a unary sign as a standalone right-associative operator. Its
+        // operand is the next token (a number or an opening paren); chained
+        // signs such as '--5' are legal. A unary sign must actually be
+        // followed by an operand start: skip any further signs/whitespace and
+        // require the next meaningful character to be a digit, '.', or '('.
+        // Otherwise the input is malformed (issue #63) — e.g. '2^(-)3' would
+        // otherwise emit an operand-less unary that later steals a
+        // neighbouring operand's value at eval time instead of returning
+        // 'Error'.
+        let j = i + 1;
+        while (
+          j < chars.length &&
+          (chars[j] === '+' || chars[j] === '-' || /\s/.test(chars[j]))
+        ) {
+          j++;
+        }
+        const next = chars[j];
+        const hasOperandStart =
+          next !== undefined &&
+          ((next >= '0' && next <= '9') || next === '.' || next === '(');
+        if (!hasOperandStart) return [];
+        tokens.push({ kind: 'unary', value: c });
         i++;
         continue;
       }
@@ -113,12 +145,25 @@ function toRPN(tokens: Token[]): Token[] | null {
       continue;
     }
 
+    if (t.kind === 'unary') {
+      // Unary signs never run the pop loop when pushed. If they did, the
+      // unary's OWN pop loop would run at push time and could eject a
+      // higher-precedence '^' (prec 4 > 3) still waiting for its right
+      // operand — breaking 2^-3 (its RPN would become [2,^,3,unary(-)] and
+      // fail). Instead the unary just goes on the stack and is released by
+      // ')', the end-of-input drain, or a lower-precedence binary operator
+      // ('+' '-' '*' '/', prec 3 > 1/2); a later '^' never pops it (3 < 4),
+      // so 2^-3 keeps its exponent intact.
+      ops.push(t);
+      continue;
+    }
+
     if (t.kind === 'paren') {
       if (t.open) {
         ops.push(t);
         continue;
       }
-      // closing paren: pop until matching '('
+      // closing paren: pop until matching '('. Stack top comes out first.
       let found = false;
       while (ops.length > 0) {
         const top = ops.pop() as Token;
@@ -132,19 +177,15 @@ function toRPN(tokens: Token[]): Token[] | null {
       continue;
     }
 
-    // Binary operator (left-associative) and unary minus/plus
-    // (right-associative, higher precedence). Use a single pop rule that
-    // considers the precedence of WHATEVER is on top (op or unary).
-    const currentPrec =
-      t.kind === 'unary' ? UNARY_PRECEDENCE : PRECEDENCE[t.value];
-    // Binary operators are left-associative EXCEPT '^' (power), which is
-    // right-associative. With the pop rule
+    // Binary operator. Left-associative EXCEPT '^' (power), which is
+    // right-associative. Pop rule:
     //   pop = topPrec > curPrec || (topPrec === curPrec && leftAssoc)
-    // a right-associative token (leftAssoc false) only pops a *strictly
-    // higher* precedence top — so a second '^' (prec 4) leaves the first '^'
-    // (prec 4) on the stack and pushes above it: 3^2 is built first, giving
-    // 2^(3^2) = 512 for "2^3^2".
-    const currentLeftAssoc = t.kind === 'op' && t.value !== '^';
+    // A right-associative '^' only pops a *strictly higher* precedence top,
+    // so a second '^' leaves the first '^' on the stack and pushes above it:
+    // 3^2 is built first, giving 2^(3^2) = 512 for "2^3^2". Binary operators
+    // DO pop a resolved unary sign (prec 3 > 1/2), e.g. -5+3 = -2.
+    const currentPrec = PRECEDENCE[t.value];
+    const currentLeftAssoc = t.value !== '^';
 
     while (ops.length > 0) {
       const top = ops[ops.length - 1];
@@ -173,8 +214,8 @@ function toRPN(tokens: Token[]): Token[] | null {
 function evalRPN(rpn: Token[]): CalcResult {
   if (rpn.length === 0) return 'Error';
 
-  // Validate the operand/operator shape. A binary operator consumes 2 and
-  // yields 1 (net -1); a unary plus/minus consumes 1 and yields 1 (net 0);
+  // Validate the operand/operator shape up front. A binary operator consumes
+  // 2 and yields 1 (net -1); a unary sign consumes 1 and yields 1 (net 0);
   // a number yields 1 (net +1). A valid single-value expression nets to +1.
   let balance = 0;
   for (const t of rpn) {
@@ -184,23 +225,25 @@ function evalRPN(rpn: Token[]): CalcResult {
   if (balance !== 1) return 'Error'; // did not collapse to a single value
 
   const stack: number[] = [];
+  let depth = 0; // operand-stack depth; fail-fast guard against RPN arity errors
   for (const t of rpn) {
     if (t.kind === 'num') {
       stack.push(t.value);
+      depth += 1;
       continue;
     }
 
     if (t.kind === 'unary') {
-      if (stack.length < 1) return 'Error';
+      if (depth < 1) return 'Error'; // fail-fast on bad arity
       const a = stack.pop() as number;
-      stack.push(t.value === '-' ? -a : a);
+      stack.push(t.value === '-' ? -a : a); // net 0: depth unchanged
       continue;
     }
 
-    // t.kind === 'op' (binary). A paren can never appear in RPN output,
-    // but narrow the type so `t.value` type-checks.
+    // t.kind === 'op' (binary). A paren can never appear in RPN output, but
+    // the kind check narrows the type so `t.value` type-checks.
     if (t.kind === 'op') {
-      if (stack.length < 2) return 'Error';
+      if (depth < 2) return 'Error'; // fail-fast on bad arity
       const b = stack.pop() as number;
       const a = stack.pop() as number;
       let r: number;
@@ -219,27 +262,33 @@ function evalRPN(rpn: Token[]): CalcResult {
           r = a / b;
           break;
         case '^':
-          // Power: pops b (base) then a (exponent). RPN [2,3,^] -> a=2, b=3
-          // -> 2^3 = 8. Right-associativity lives in toRPN, not here.
+          // Power: b (stack top) is the exponent, a is the base.
+          // RPN [2,3,^] -> a=2, b=3 -> 2^3 = 8. Right-associativity lives
+          // in toRPN, not here.
           r = Math.pow(a, b);
           break;
         default:
           return 'Error';
       }
       stack.push(r);
+      depth -= 1; // binary op: pops 2, pushes 1
     }
   }
 
   if (stack.length !== 1) return 'Error';
-  const result = stack[0];
-  if (!Number.isFinite(result)) return 'Error';
-  // Trim floating-point noise: 0.1 + 0.2 -> 0.3 not 0.30000000000000004
-  return Math.round((result + Number.EPSILON) * 1e12) / 1e12;
+  const raw = stack[0];
+  if (!Number.isFinite(raw)) return 'Error';
+  // Trim floating-point noise: 0.1 + 0.2 -> 0.3 not 0.30000000000000004.
+  // The finiteness check runs BEFORE rounding, and the rounded value is
+  // checked AGAIN so rounding overflow (10^297 -> Infinity) is caught too.
+  const rounded = Math.round((raw + Number.EPSILON) * 1e12) / 1e12;
+  if (!Number.isFinite(rounded)) return 'Error';
+  return rounded;
 }
 
 /**
  * Parse and evaluate a fully-formed arithmetic expression string.
- * Returns 'Error' for malformed input or a division by zero.
+ * Returns 'Error' for malformed input, division by zero, or a non-finite result.
  */
 export function parseExpression(input: string): CalcResult {
   const tokens = tokenize(input);
