@@ -185,3 +185,87 @@ AC   ±    ( )   %
 +    0    .    ⌫
 =
 ```
+
+
+---
+
+# DESIGN.md 增量片段 — Science mode (issue #59 / SCI-2)
+
+> 待使用者確認 mockup 後，將本段附加至 repo 根目錄 `DESIGN.md`。
+> Token 值取自運行中 app 的 `getComputedStyle`（light 與 dark 皆已驗證，與
+> `App.vue` 的 `@media (prefers-color-scheme: light)` / `[data-theme]` 區塊一致，無漂移）。
+
+## Science mode toggle + function key rows (issue #59 / SCI-2)
+
+科學模式由 header 的 **ƒ 切換鈕**控制；開啟時在既有 sci-row 之下插入兩列
+**緊湊函式鍵**（sin cos tan log / ln π e）。基本模式為預設狀態，版面與
+#36 完成時 byte-identical（函數鍵列收合為 0 高度）。√ 與 xʸ 已由 #36 提供，
+**沿用不重建**。
+
+### Toggle button (ƒ)
+
+| 屬性 | 值 |
+|---|---|
+| 位置 | `.top-row` 左側、歷史鈕右側（相鄰，gap 8px）；主題鈕維持右上角不動 |
+| 形態 | 40×40 圓形 icon button，與 `.history-toggle` / `.theme-toggle` 同 family |
+| 字形 | 斜體 `ƒ`（function 記號）；不用文字「科學/基本」（40px 圓鈕放不下） |
+| 關（基本模式） | bg `--md-secondary-container`、color `--md-on-secondary-container`（tonal，與歷史/主題鈕同） |
+| 開（科學模式） | bg `--md-primary`、color `--md-on-primary`（filled，狀態一眼可辨） |
+| hover | bg `--md-sc-high`（比照 `.history-toggle:hover`） |
+| 慣例 | `data-label="sci-mode"`、`data-testid="sci-mode-toggle"`；aria-label 採「下一個動作」慣例（關→`切換為科學模式`、開→`切換為基本模式`，比照主題鈕）＋ `aria-pressed` 同步狀態 |
+| 持久化 | 建議 `localStorage('calc-sci-mode-v1')`，比照 `calc-theme-v1` / `calc-mem-fold-v1` 模式 |
+
+### Function key rows (科學模式新增)
+
+- **插入位置**：`.sci-row`（x² √ 1/x xʸ，#36）之下、`.buttons`（AC 列）之上。
+  理由：#36 的 sci-row 位置跨模式固定不動（新列僅把下方內容往下推），且函式鍵
+  與 sci-row 相鄰形成一致的「科學鍵區」；數字鍵盤保持在底部（拇指可達區）。
+- **排版**：4+4 兩列（8 鍵），各列 grid `repeat(4, 1fr)`、gap 10px（與鍵盤同）。
+  第一列 `sin cos tan log`；第二列 `ln π e DEG/RAD`——末格為 DEG/RAD 切換鍵
+  （#59 已實作；#58 的 `parseExpression(expr, angleMode?)` 已支援角度模式）。
+  不採「一列 8 鍵」：308px÷8≈38.5px 鍵寬放不下 sin/cos/tan 字樣，且破壞 4 欄網格節奏。
+- **鍵尺寸（緊湊列，與主鍵盤不同）**：69.5×**48**（`aspect-ratio:auto; height:48px`）、
+  border-radius **16px**、font-size 1.3rem。
+  理由：全尺寸正方（69.5×69.5）兩列會使 shell 增高 159px（786.5→945.5px），
+  在 844px 高的常見手機視窗溢出更多；48px 緊湊列只增高 **116px**（→902.5px）。
+  半徑 16px（非按鍵慣例的 26px）：26px 半徑 套用在 48px 高的鍵上會使上下
+  兩角相觸（26+26>48）瀏覽器會自動收斂成膠囊形，偏離「rounded square」語言。
+- **Token 對映（沿用 #36 sci row）**：bg `--md-secondary-container`、
+  color `--md-on-secondary-container`、font-weight 500。
+  class 建議 `btn sci func`（`func` 僅承載緊湊幾何，不動顏色）。
+- **data 慣例**：`data-label` = 函式名（`sin` `cos` `tan` `log` `ln` `π` `e`，
+  與 #58 parser 的函式/常數名一致）；aria-label 用中文（正弦／餘弦／正切／
+  以10為底的對數／自然對數／圓周率／自然常數），比照 `平方`／`平方根` 慣例。
+- **收合**：基本模式下面板 `max-height:0; opacity:0; visibility:hidden;
+  overflow:hidden`（比照 `.memory-row` 收合機制），折疊時按鍵位置與現狀相同。
+
+### Layout — 科學模式（9 列；基本模式同左表但無第 2–3 列函式列）
+
+```
+x²   √    1/x   xʸ
+sin  cos  tan   log
+ln   π    e    DEG/RAD
+AC   ±    ( )   %
+÷    7    8     9
+×    4    5     6
+−    1    2     3
++    0    .     ⌫
+=
+```
+
+### Viewport 約束（行動版，需求 e）— 實作必讀
+
+Live shell 高 **786.5px**；`body{height:100vh; overflow:hidden}` + flex 置中，
+shell 高於視窗時**上下同時被裁**（390×667 現狀已裁切）。科學模式 +116px →
+902.5px：在 844px 視窗（iPhone 12/13/14）溢出 58.5px、800px 視窗溢出 102.5px。
+**建議伴隨修正**：允許 shell 超過視窗時垂直捲動——`body{overflow-y:auto}` 且
+置中改用 `margin:auto`（flex `align-items:center` 在溢出時會裁掉頂部且捲不到，
+classic trap）；此修正同時治癒 667px 小螢幕的既有裁切。Display 仍在 shell
+頂部、永遠不被鍵列遮擋（#43 教訓：新列為 in-flow，幾何檢查已驗證不重疊）。
+
+### Do's and Don'ts（增補）
+
+- Do 讓 ƒ 鈕的 aria-label 描述「下一個動作」＋ `aria-pressed`（比照主題鈕慣例）。
+- Do 緊湊函式鍵用 16px 半徑；**不要**沿用 26px（48px 高鍵上會變膠囊形）。
+- Don't 重建 √ / xʸ（#36 已提供）；Don't 在基本模式改變任何既有按鍵位置。
+- Don't 用 absolute overlay 插入新列（#43 教訓）——一律 in-flow。

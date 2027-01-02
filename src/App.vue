@@ -163,16 +163,31 @@ html,
 body {
   margin: 0;
   height: 100vh;
-  overflow: hidden;
+  /*
+   * issue #59 / decision 4 — viewport overflow fix. The old
+   * `overflow:hidden` + flex `align-items:center` combination clipped the
+   * shell top AND bottom simultaneously whenever it was taller than the
+   * window (classic flex-centering trap: the overflowed top is unreachable
+   * by scrolling). Body now scrolls vertically, and centering is done with
+   * `margin:auto` on the flex item (#app), which collapses to 0 on overflow
+   * so the shell is always fully reachable. This also heals the pre-existing
+   * 390x667 clipping.
+   */
+  overflow-y: auto;
   font-family: var(--md-font);
 }
 
 body {
   display: flex;
   justify-content: center;
-  align-items: center;
   /* MD3 surface-container-lowest backdrop for the elevated shell. */
   background: var(--md-sc-lowest);
+}
+
+#app {
+  /* margin:auto centers the shell vertically; unlike align-items:center it
+     never clips the overflowing top, so the page stays scrollable. */
+  margin: auto;
 }
 
 /*
