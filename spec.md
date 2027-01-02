@@ -12,7 +12,7 @@
     - `Emits`: `result-calculated`
     - `Internal State`: 單一表達式字串模型 — `displayValue` (String) 即目前輸入的完整運算式；無獨立的 firstOperand / operator / mode 狀態。
 - `lib/calculator.ts`: 單值四則運算 SSOT（`calculate` / `percentage` / `square` / `sqrtOp` / `reciprocal`）；`calculate` / `square` / `sqrtOp` / `reciprocal` 回傳有限數或 `"Error"`，`percentage` 回傳裸數字（n/100 對有限輸入恆有限，由 UI 層負責 guarding）。
-- `lib/expression.ts`: 運算式解析器（shunting-yard，支援 `+ - * / ^`、括號、一元正負號；非有限結果回 `"Error"`）。
+- `lib/expression.ts`: 運算式解析器（shunting-yard，支援 `+ - * / ^`、括號、一元正負號；#58 起支援函式 `sin/cos/tan/log/ln/sqrt`（名後必須接 `(`，可巢狀）、常數 `π`/`e`（`2π` 等最小集隱式乘法）、角度模式 `parseExpression(expr, 'deg'|'rad')`，預設 rad，僅影響三角函式）；網域錯誤（log/ln ≤0、sqrt 負數、tan 奇點 |cos x|<1e-14）與非有限結果回 `"Error"`）。
 
 ## 邏輯與約束
 - 支援加 (+)、減 (-)、乘 (*)、除 (/)、冪 (^，右結合)。

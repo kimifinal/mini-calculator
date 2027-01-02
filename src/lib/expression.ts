@@ -2,19 +2,47 @@
  * expression.ts — shunting-yard expression parser for the expression mode
  * of the calculator UI. Zero dependencies, pure functions only.
  *
- * Supported grammar:
+ * Supported grammar (issue #58 extends it with functions, constants and an
+ * angle mode):
  *   expr   := term (('+'|'-') term)*
  *   term   := factor (('*'|'/') factor)*
- *   factor := number | '(' expr ')' | ('+'|'-') factor
- * A unary sign ('+' or '-') may precede a number or a parenthesised group
- * (e.g. "-5", "+(2+3)", "2^-3"). '^' is right-associative: 2^3^2 = 512.
- * Chained unary signs are legal ('--5' = 5).
+ *   factor := value | '(' expr ')' | ('+'|'-') factor
+ *   value  := number | constant | func '(' expr ')'
+ *   func   := sin | cos | tan | log | ln | sqrt   (log = base 10, ln = natural)
+ *   const  := 'π' | 'e'
+ * A unary sign ('+' or '-') may precede a number, a constant, a function
+ * call or a parenthesised group (e.g. "-5", "+(2+3)", "2^-3", "-sin(3)").
+ * '^' is right-associative: 2^3^2 = 512. Chained unary signs are legal
+ * ('--5' = 5).
  *
- * Returns 'Error' for malformed input, division by zero, or any result that
- * is not a finite number (including rounding overflow such as 10^297).
+ * Angle mode: parseExpression(expr, 'deg') converts sin/cos/tan arguments
+ * from degrees to radians before applying them; the default ('rad', i.e.
+ * no second argument) keeps the historical radian behaviour, so existing
+ * callers are unaffected. log/ln/sqrt are never affected by the mode.
+ *
+ * Implicit multiplication (minimal set): a '*' is inserted ONLY between a
+ * value-ending token (number, π, e, ')') and a constant (π or e) — '2π',
+ * 'πe', '(2+3)π' are legal. Every other adjacency of value tokens
+ * ('2(3)', '2 3', '2sin(3)', 'sin(2)cos(3)', 'e5', '1e5') stays an error:
+ * scientific notation is NOT supported.
+ *
+ * Domain guards: log/ln of x <= 0, sqrt of a negative radicand (guard
+ * semantics shared with calculator.ts's sqrtOp) and tan at a singularity
+ * (|cos(x)| < 1e-14, so tan(90°) is 'Error' and not ~1.6e16) all return
+ * 'Error'.
+ *
+ * Returns 'Error' for malformed input, division by zero, domain errors, or
+ * any result that is not a finite number (including rounding overflow such
+ * as 10^297).
  */
 
-import type { CalcResult } from './calculator';
+import { sqrtOp, type CalcResult } from './calculator';
+
+export type AngleMode = 'deg' | 'rad';
+
+type FuncName = 'sin' | 'cos' | 'tan' | 'log' | 'ln' | 'sqrt';
+
+const FUNCTIONS = new Set<string>(['sin', 'cos', 'tan', 'log', 'ln', 'sqrt']);
 
 const PRECEDENCE: Record<string, number> = {
   '+': 1,
@@ -31,6 +59,8 @@ const PRECEDENCE: Record<string, number> = {
 
 type Token =
   | { kind: 'num'; value: number }
+  | { kind: 'const'; value: number }
+  | { kind: 'func'; name: FuncName }
   | { kind: 'op'; value: '+' | '-' | '*' | '/' | '^' }
   | { kind: 'unary'; value: '-' | '+' }
   | { kind: 'paren'; open: boolean };
@@ -45,6 +75,35 @@ type Token =
 const UNARY_PRECEDENCE = 3;
 
 const OPERATORS = new Set(['+', '-', '*', '/', '^']);
+
+/** True when a token can END a value (may sit left of an implicit '*'). */
+function endsValue(t: Token): boolean {
+  return (
+    t.kind === 'num' ||
+    t.kind === 'const' ||
+    (t.kind === 'paren' && !t.open)
+  );
+}
+
+/**
+ * Insert implicit multiplication (issue #58 decision 3, minimal set): a '*'
+ * is inserted ONLY when a value-ending token (number, π, e, ')') is directly
+ * followed by a constant (π or e) — '2π', 'πe', '(2+3)π' are legal. Every
+ * other value adjacency ('2(3)', '2 3', '2sin(3)', 'sin(2)cos(3)', 'e5',
+ * '1e5', ...) is left unmodified and rejected downstream by evalRPN's
+ * balance check, so scientific notation stays unsupported.
+ */
+function insertImplicitMultiplication(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  for (const t of tokens) {
+    const prev = out[out.length - 1];
+    if (prev !== undefined && endsValue(prev) && t.kind === 'const') {
+      out.push({ kind: 'op', value: '*' });
+    }
+    out.push(t);
+  }
+  return out;
+}
 
 /** Tokenise a raw expression string. Returns [] if malformed. */
 function tokenize(input: string): Token[] {
@@ -98,14 +157,14 @@ function tokenize(input: string): Token[] {
 
       if ((c === '-' || c === '+') && atOperandPos) {
         // Emit a unary sign as a standalone right-associative operator. Its
-        // operand is the next token (a number or an opening paren); chained
-        // signs such as '--5' are legal. A unary sign must actually be
-        // followed by an operand start: skip any further signs/whitespace and
-        // require the next meaningful character to be a digit, '.', or '('.
-        // Otherwise the input is malformed (issue #63) — e.g. '2^(-)3' would
-        // otherwise emit an operand-less unary that later steals a
-        // neighbouring operand's value at eval time instead of returning
-        // 'Error'.
+        // operand is the next token (a number, a constant, a function call
+        // or an opening paren); chained signs such as '--5' are legal. A
+        // unary sign must actually be followed by an operand start: skip any
+        // further signs/whitespace and require the next meaningful character
+        // to be a digit, '.', '(', 'π' or a letter. Otherwise the input is
+        // malformed (issue #63) — e.g. '2^(-)3' would otherwise emit an
+        // operand-less unary that later steals a neighbouring operand's
+        // value at eval time instead of returning 'Error'.
         let j = i + 1;
         while (
           j < chars.length &&
@@ -116,7 +175,11 @@ function tokenize(input: string): Token[] {
         const next = chars[j];
         const hasOperandStart =
           next !== undefined &&
-          ((next >= '0' && next <= '9') || next === '.' || next === '(');
+          ((next >= '0' && next <= '9') ||
+            next === '.' ||
+            next === '(' ||
+            next === 'π' ||
+            ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z')));
         if (!hasOperandStart) return [];
         tokens.push({ kind: 'unary', value: c });
         i++;
@@ -128,7 +191,43 @@ function tokenize(input: string): Token[] {
       continue;
     }
 
-    return []; // any other character (letters, '%', etc.) is not in the grammar
+    if (c === 'π') {
+      // Constant π (U+03C0). 'pi' as an ASCII identifier is deliberately
+      // NOT accepted (issue #58 decision 2).
+      tokens.push({ kind: 'const', value: Math.PI });
+      i++;
+      continue;
+    }
+
+    // Identifier (issue #58): an ASCII letter run is matched against the
+    // function table and the constant 'e'. Any unknown identifier ('x',
+    // 'pi', 'foo', ...) makes the whole input malformed.
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+      let raw = '';
+      while (
+        chars[i] &&
+        ((chars[i] >= 'a' && chars[i] <= 'z') ||
+          (chars[i] >= 'A' && chars[i] <= 'Z'))
+      ) {
+        raw += chars[i];
+        i++;
+      }
+      if (FUNCTIONS.has(raw)) {
+        // A function name must be followed IMMEDIATELY by '(' (decision 1):
+        // 'sin(3)' is legal; 'sinx' (a longer identifier run), 'sin 30'
+        // and a bare 'sin' are not.
+        if (chars[i] !== '(') return [];
+        tokens.push({ kind: 'func', name: raw as FuncName });
+        continue;
+      }
+      if (raw === 'e') {
+        tokens.push({ kind: 'const', value: Math.E });
+        continue;
+      }
+      return []; // unknown identifier
+    }
+
+    return []; // any other character ('%', etc.) is not in the grammar
   }
 
   return tokens;
@@ -140,8 +239,16 @@ function toRPN(tokens: Token[]): Token[] | null {
   const ops: Token[] = [];
 
   for (const t of tokens) {
-    if (t.kind === 'num') {
+    if (t.kind === 'num' || t.kind === 'const') {
       output.push(t);
+      continue;
+    }
+
+    if (t.kind === 'func') {
+      // Functions sit on the operator stack until their ')' releases them
+      // (see the closing-paren branch below). They are never popped by a
+      // binary operator.
+      ops.push(t);
       continue;
     }
 
@@ -174,6 +281,11 @@ function toRPN(tokens: Token[]): Token[] | null {
         output.push(top);
       }
       if (!found) return null; // no matching '('
+      // If the matching '(' was opened by a function name, the function
+      // token itself is the next thing to release onto the output.
+      if (ops.length > 0 && ops[ops.length - 1].kind === 'func') {
+        output.push(ops.pop() as Token);
+      }
       continue;
     }
 
@@ -189,7 +301,9 @@ function toRPN(tokens: Token[]): Token[] | null {
 
     while (ops.length > 0) {
       const top = ops[ops.length - 1];
-      if (top.kind === 'paren') break; // '(' blocks popping
+      // '(' blocks popping; a pending function never surfaces here (its
+      // '(' always sits above it) but is blocked defensively.
+      if (top.kind === 'paren' || top.kind === 'func') break;
       const topPrec =
         top.kind === 'op' ? PRECEDENCE[top.value] : UNARY_PRECEDENCE;
       const pop =
@@ -210,16 +324,60 @@ function toRPN(tokens: Token[]): Token[] | null {
   return output;
 }
 
+/**
+ * Apply a function token to one operand (issue #58). Angle mode converts
+ * sin/cos/tan arguments from degrees to radians; log/ln/sqrt ignore it.
+ * Domain errors — log/ln of x <= 0, sqrt of a negative radicand, tan at a
+ * singularity — return the 'Error' sentinel. sqrt reuses calculator.ts's
+ * sqrtOp so the guard semantics stay identical to the √ button.
+ */
+function applyFunction(
+  name: FuncName,
+  x: number,
+  angleMode: AngleMode,
+): CalcResult {
+  switch (name) {
+    case 'sin':
+    case 'cos':
+    case 'tan': {
+      const rad = angleMode === 'deg' ? (x * Math.PI) / 180 : x;
+      if (name === 'tan' && Math.abs(Math.cos(rad)) < 1e-14) {
+        // Singularity guard (decision 5): tan(90°) must be 'Error', not
+        // the ~1.6e16 garbage value floating-point division produces.
+        return 'Error';
+      }
+      if (name === 'sin') return Math.sin(rad);
+      if (name === 'cos') return Math.cos(rad);
+      return Math.tan(rad);
+    }
+    case 'log':
+      if (x <= 0) return 'Error';
+      return Math.log10(x);
+    case 'ln':
+      if (x <= 0) return 'Error';
+      return Math.log(x);
+    case 'sqrt':
+      return sqrtOp(x);
+  }
+}
+
 /** Evaluate a Reverse Polish Notation token list. Returns 'Error' on bad shape. */
-function evalRPN(rpn: Token[]): CalcResult {
+function evalRPN(rpn: Token[], angleMode: AngleMode): CalcResult {
   if (rpn.length === 0) return 'Error';
 
   // Validate the operand/operator shape up front. A binary operator consumes
-  // 2 and yields 1 (net -1); a unary sign consumes 1 and yields 1 (net 0);
-  // a number yields 1 (net +1). A valid single-value expression nets to +1.
+  // 2 and yields 1 (net -1); a unary sign or a function consumes 1 and
+  // yields 1 (net 0); a number or a constant yields 1 (net +1). A valid
+  // single-value expression nets to +1. This is also what rejects adjacent
+  // value tokens like '2(3)', 'e5' or '1e5' (net +2).
   let balance = 0;
   for (const t of rpn) {
-    balance += t.kind === 'num' ? 1 : t.kind === 'op' ? -1 : 0;
+    balance +=
+      t.kind === 'num' || t.kind === 'const'
+        ? 1
+        : t.kind === 'op'
+          ? -1
+          : 0;
     if (balance < 0) return 'Error'; // more operators than operands so far
   }
   if (balance !== 1) return 'Error'; // did not collapse to a single value
@@ -227,7 +385,7 @@ function evalRPN(rpn: Token[]): CalcResult {
   const stack: number[] = [];
   let depth = 0; // operand-stack depth; fail-fast guard against RPN arity errors
   for (const t of rpn) {
-    if (t.kind === 'num') {
+    if (t.kind === 'num' || t.kind === 'const') {
       stack.push(t.value);
       depth += 1;
       continue;
@@ -238,6 +396,18 @@ function evalRPN(rpn: Token[]): CalcResult {
       const a = stack.pop() as number;
       stack.push(t.value === '-' ? -a : a); // net 0: depth unchanged
       continue;
+    }
+
+    if (t.kind === 'func') {
+      // Arity guard (issue #58 decision 1): a function consumes exactly one
+      // operand, checked against the same depth fail-fast as unary/binary
+      // ops. 'sin()' is caught here (and earlier by the balance check).
+      if (depth < 1) return 'Error';
+      const a = stack.pop() as number;
+      const r = applyFunction(t.name, a, angleMode);
+      if (r === 'Error') return 'Error';
+      stack.push(r);
+      continue; // net 0: pops 1, pushes 1 — depth unchanged
     }
 
     // t.kind === 'op' (binary). A paren can never appear in RPN output, but
@@ -288,12 +458,18 @@ function evalRPN(rpn: Token[]): CalcResult {
 
 /**
  * Parse and evaluate a fully-formed arithmetic expression string.
- * Returns 'Error' for malformed input, division by zero, or a non-finite result.
+ * angleMode ('deg' | 'rad', default 'rad') only affects sin/cos/tan.
+ * Returns 'Error' for malformed input, division by zero, domain errors
+ * (log/ln of x <= 0, sqrt of a negative, tan at a singularity), or a
+ * non-finite result.
  */
-export function parseExpression(input: string): CalcResult {
+export function parseExpression(
+  input: string,
+  angleMode: AngleMode = 'rad',
+): CalcResult {
   const tokens = tokenize(input);
   if (tokens.length === 0) return 'Error';
-  const rpn = toRPN(tokens);
+  const rpn = toRPN(insertImplicitMultiplication(tokens));
   if (rpn === null) return 'Error';
-  return evalRPN(rpn);
+  return evalRPN(rpn, angleMode);
 }
