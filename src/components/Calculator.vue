@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { percentage, type Operator } from '../lib/calculator';
-import { parseExpression } from '../lib/expression';
+import { parseExpression, type AngleMode } from '../lib/expression';
 import { useHistory } from '../composables/useHistory';
 import { useHistoryV2 } from '../composables/useHistoryV2';
 import { useMemory } from '../composables/useMemory';
@@ -53,6 +53,106 @@ const historyVisible = ref(false);
 const { mode: themeMode, cycle: cycleTheme, ariaLabel: themeAriaLabel } =
   useTheme();
 
+// --- Scientific mode (issue #59 / SCI-2) ------------------------------------
+// The ƒ toggle in the top row shows/hides two compact function-key rows
+// (sin cos tan log / ln π e DEG-RAD) inserted BETWEEN the existing sci-row and
+// the AC keypad. Everything is in-flow (no absolute overlays — #43 lesson),
+// and in basic mode the panel collapses to 0 height via the same
+// max-height/opacity/visibility mechanism as .memory-row, so the basic layout
+// stays byte-identical to #36. Pure UI: all math goes through parseExpression.
+const SCI_MODE_KEY = 'calc-sci-mode-v1';
+const ANGLE_MODE_KEY = 'calc-angle-mode-v1';
+
+function readBoolStore(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeBoolStore(key: string, on: boolean) {
+  try {
+    window.localStorage.setItem(key, on ? '1' : '0');
+  } catch {
+    /* private mode: persistence is best-effort */
+  }
+}
+
+function readAngleMode(): AngleMode {
+  try {
+    return window.localStorage.getItem(ANGLE_MODE_KEY) === 'deg' ? 'deg' : 'rad';
+  } catch {
+    return 'rad';
+  }
+}
+
+// Read at setup (like useTheme) so the first render already reflects the
+// persisted choice — no flash of the wrong layout after reload.
+const sciMode = ref(readBoolStore(SCI_MODE_KEY));
+const angleMode = ref<AngleMode>(readAngleMode());
+
+function toggleSciMode() {
+  sciMode.value = !sciMode.value;
+  writeBoolStore(SCI_MODE_KEY, sciMode.value);
+}
+
+// aria-label follows the "next action" convention (mirrors the theme toggle):
+// off -> 「切換為科學模式」, on -> 「切換為基本模式」.
+const sciAriaLabel = computed(() =>
+  sciMode.value ? '切換為基本模式' : '切換為科學模式',
+);
+
+function toggleAngleMode() {
+  angleMode.value = angleMode.value === 'deg' ? 'rad' : 'deg';
+  try {
+    window.localStorage.setItem(ANGLE_MODE_KEY, angleMode.value);
+  } catch {
+    /* best-effort persistence */
+  }
+}
+
+// Label shows the CURRENT mode; aria-label names the NEXT action, and
+// aria-pressed reflects the deg state (decision 1 of #59).
+const angleAriaLabel = computed(() =>
+  angleMode.value === 'deg' ? '切換為弧度模式' : '切換為角度模式',
+);
+
+/**
+ * Insert a function/constant token into the running expression. Mirrors
+ * handleNumber's fresh-start rules: 'Error' and a post-'=' display are
+ * replaced, a leading '0' is replaced (so '0' + 'sin(' never becomes the
+ * malformed '0sin('), otherwise the token appends.
+ */
+function insertToken(token: string) {
+  if (hasError.value) {
+    displayValue.value = token;
+    hasError.value = false;
+    justEvaluated.value = false;
+    return;
+  }
+  if (justEvaluated.value) {
+    displayValue.value = token;
+    justEvaluated.value = false;
+    return;
+  }
+  if (displayValue.value === '0') {
+    displayValue.value = token;
+    return;
+  }
+  displayValue.value += token;
+}
+
+// Function keys insert an OPEN function token: sin -> 'sin(' etc. The user
+// closes the paren with the ( ) key. Constants π/e insert directly.
+function handleFunc(name: 'sin' | 'cos' | 'tan' | 'log' | 'ln') {
+  insertToken(`${name}(`);
+}
+
+function handleConstant(c: 'π' | 'e') {
+  insertToken(c);
+}
+
 function toggleHistory() {
   historyVisible.value = !historyVisible.value;
 }
@@ -89,7 +189,7 @@ const {
 function currentNumericValue(): number {
   const v = displayValue.value;
   if (v === 'Error' || v === '') return 0;
-  const r = parseExpression(v);
+  const r = parseExpression(v, angleMode.value);
   return typeof r === 'number' ? r : 0;
 }
 
@@ -145,7 +245,7 @@ const displayPreview = computed(() => {
   if (!/[+\-*/^]/.test(trimmed)) return '';
 
   try {
-    const r = parseExpression(trimmed);
+    const r = parseExpression(trimmed, angleMode.value);
     if (r === 'Error' || typeof r !== 'number') return '';
     // Guard against absurd-length intermediate results.
     if (!Number.isFinite(r) || Math.abs(r) > 9.999e15) return '';
@@ -414,7 +514,7 @@ function calculateExpression() {
 
   let result: number | 'Error';
   try {
-    result = parseExpression(expression);
+    result = parseExpression(expression, angleMode.value);
   } catch {
     result = 'Error';
   }
@@ -445,6 +545,14 @@ function reset() {
 // --- physical keyboard support (best-effort, not part of the e2e suite) ---
 function onKey(ev: KeyboardEvent) {
   const { key } = ev;
+  // issue #59 / AC10 — keyboard activation for the NEW keys only: when a
+  // function-panel key or the ƒ toggle has focus, Enter must fall through to
+  // the browser's native button activation (click) instead of being swallowed
+  // by the global handler's preventDefault. Legacy keys keep their exact
+  // pre-#59 behavior (basic-mode byte-identical), and Space was never handled
+  // here, so it already activates natively everywhere.
+  const t = ev.target as HTMLElement | null;
+  if (t && (t.closest('.func-panel') || t.closest('[data-testid="sci-mode-toggle"]'))) return;
   if (key >= '0' && key <= '9') handleNumber(key);
   else if (key === '.') handleDecimal();
   else if (key === '+') handleOp('+');
@@ -575,6 +683,7 @@ onBeforeUnmount(() => {
         e2e keep passing. (issue #43)
       -->
       <div class="top-row">
+        <div class="top-row-left">
         <button
           class="history-toggle"
           data-test="history-toggle"
@@ -597,6 +706,26 @@ onBeforeUnmount(() => {
             <path d="M12 7v5l3 2" />
           </svg>
         </button>
+
+        <!--
+          ƒ scientific-mode toggle (issue #59): adjacent to the history button
+          (gap 8px), same 40x40 circular family. OFF = tonal
+          (secondary-container), ON = filled primary PLUS a non-color shape cue
+          (the dot under the glyph) so state is legible without color. The
+          ::before pseudo-element expands the click hit area to 44x44 while the
+          visual stays 40x40 (decision 2). aria-label names the NEXT action and
+          aria-pressed mirrors the state (decision 3).
+        -->
+        <button
+          class="sci-mode-toggle"
+          :class="{ 'sci-mode-toggle--on': sciMode }"
+          data-testid="sci-mode-toggle"
+          data-label="sci-mode"
+          :aria-pressed="sciMode"
+          :aria-label="sciAriaLabel"
+          @click="toggleSciMode()"
+        ><span class="sci-mode-glyph">ƒ</span><span class="sci-mode-dot" aria-hidden="true"></span></button>
+        </div>
 
         <!--
           Theme toggle, right of the row (mirrors the left history-toggle). A
@@ -789,6 +918,84 @@ onBeforeUnmount(() => {
               aria-label="指數"
               @click="handlePower()"
             >xʸ</button>
+          </div>
+
+          <!--
+            Function-key panel (issue #59 / SCI-2): two compact rows inserted
+            in-flow BETWEEN the sci-row and the AC keypad. Collapsed to 0 height
+            in basic mode (same max-height/opacity/visibility mechanism as
+            .memory-row), so the folded layout is byte-identical to #36. Keys
+            are compact 69.5x48 rounded squares (radius 16px, font 1.3rem) on
+            the same secondary-container tokens as the sci-row.
+          -->
+          <div
+            class="func-panel"
+            data-testid="func-panel"
+            role="group"
+            aria-label="函式鍵"
+            :class="{ 'func-panel--open': sciMode }"
+          >
+            <div class="func-row" data-testid="func-row-1">
+              <button
+                class="btn sci func"
+                data-test="func-sin"
+                data-label="sin"
+                aria-label="正弦"
+                @click="handleFunc('sin')"
+              >sin</button>
+              <button
+                class="btn sci func"
+                data-test="func-cos"
+                data-label="cos"
+                aria-label="餘弦"
+                @click="handleFunc('cos')"
+              >cos</button>
+              <button
+                class="btn sci func"
+                data-test="func-tan"
+                data-label="tan"
+                aria-label="正切"
+                @click="handleFunc('tan')"
+              >tan</button>
+              <button
+                class="btn sci func"
+                data-test="func-log"
+                data-label="log"
+                aria-label="以10為底的對數"
+                @click="handleFunc('log')"
+              >log</button>
+            </div>
+            <div class="func-row" data-testid="func-row-2">
+              <button
+                class="btn sci func"
+                data-test="func-ln"
+                data-label="ln"
+                aria-label="自然對數"
+                @click="handleFunc('ln')"
+              >ln</button>
+              <button
+                class="btn sci func"
+                data-test="func-pi"
+                data-label="π"
+                aria-label="圓周率"
+                @click="handleConstant('π')"
+              >π</button>
+              <button
+                class="btn sci func"
+                data-test="func-e"
+                data-label="e"
+                aria-label="自然常數"
+                @click="handleConstant('e')"
+              >e</button>
+              <button
+                class="btn sci func func-angle"
+                data-test="func-angle"
+                data-label="angle"
+                :aria-pressed="angleMode === 'deg'"
+                :aria-label="angleAriaLabel"
+                @click="toggleAngleMode()"
+              >{{ angleMode === 'deg' ? 'DEG' : 'RAD' }}</button>
+            </div>
           </div>
 
           <div class="buttons">
@@ -1176,6 +1383,59 @@ button.sci {
   font-weight: 500;
 }
 
+/* --- Function-key panel (issue #59 / SCI-2) --------------------------------
+ * Two compact rows between .sci-row and the AC keypad, in flow. Collapsed in
+ * basic mode with the SAME max-height/opacity/visibility mechanism as
+ * .memory-row, so the folded keypad layout is byte-identical to #36. When
+ * open: two 48px rows + 10px inner gap = 106px, ceiling 120px is generous but
+ * still non-viewport-dependent (the rows are fixed-size). */
+.func-panel {
+  display: grid;
+  grid-template-rows: auto auto;
+  gap: 10px;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  /* visibility:hidden (not just opacity:0) so the folded keys leave the tab
+     order AND assistive tech — same rationale as .memory-row. */
+  visibility: hidden;
+  transition: max-height 0.25s ease, opacity 0.25s ease,
+    visibility 0s linear 0.25s;
+}
+
+.func-panel--open {
+  max-height: 120px;
+  opacity: 1;
+  margin-bottom: 10px;
+  visibility: visible;
+  transition: max-height 0.25s ease, opacity 0.25s ease, visibility 0s;
+}
+
+.func-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+/* Compact function keys: the 308px content width / 4 cols with 10px gaps makes
+   each cell exactly 69.5px wide; height is fixed at 48px (NOT square — two
+   square rows would add 159px to the shell, compact rows only 116px). Radius
+   16px, not the keypad's 26px: 26+26 > 48 would collapse the corners into a
+   capsule. `button.func` out-specifies the bare `button` rule; it inherits the
+   secondary-container colors from `button.sci`. */
+button.func {
+  aspect-ratio: auto;
+  height: 48px;
+  border-radius: 16px;
+  font-size: 1.3rem;
+}
+
+/* DEG/RAD key: same compact geometry, slightly smaller label so the text fits. */
+button.func-angle {
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+}
+
 /* Layout: 4 columns x 5 rows, all round buttons the same size. */
 .buttons {
   display: grid;
@@ -1259,6 +1519,92 @@ button[data-label="( )"] {
   /* Gap to the display below — matches the keypad's 10px row gap so the shell
      reads as uniform. (Fold/memory rows also use 10px.) */
   margin-bottom: 10px;
+}
+
+/* Left cluster of the top row (issue #59): history toggle + ƒ sci-mode toggle,
+   adjacent with an 8px gap (decision 1 of the design fragment). The theme
+   toggle stays pinned right by .top-row's space-between. */
+.top-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --- ƒ scientific-mode toggle (issue #59): 40x40 circular icon button -----
+ * OFF = tonal (secondary-container, same family as history/theme toggles);
+ * ON = filled primary PLUS a non-color shape cue (the dot under the glyph) so
+ * the state survives color-blind / low-contrast viewing (decision 3). The
+ * ::before pseudo-element inflates the CLICK hit area to 44x44 while the
+ * visible circle stays 40x40 (decision 2); the dot is a second pseudo so both
+ * cues ride the same button. */
+.sci-mode-toggle {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  aspect-ratio: auto;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 1.2rem;
+  font-style: italic;
+  line-height: 1;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 30;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.12s ease;
+}
+
+/* Hit-area inflator: 44x44 centered on the 40x40 visual circle. Positioned
+   (not in flow) so it never shifts the layout; pointer events land on the
+   button itself. */
+.sci-mode-toggle::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+.sci-mode-toggle:hover {
+  background: var(--md-sc-high);
+}
+
+.sci-mode-glyph {
+  position: relative;
+  z-index: 1;
+}
+
+/* Non-color shape cue: hidden when off, a small dot under the glyph when on. */
+.sci-mode-dot {
+  display: none;
+}
+
+.sci-mode-toggle--on {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+.sci-mode-toggle--on:hover {
+  background: var(--md-primary);
+}
+
+.sci-mode-toggle--on .sci-mode-dot {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateX(-50%);
+  z-index: 1;
 }
 
 /* --- Clock icon toggle, left side of the top row (MD3 tonal icon button) ---
