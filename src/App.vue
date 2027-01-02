@@ -154,6 +154,158 @@ import Calculator from './components/Calculator.vue';
   --md-sc-bright: #3b383e;
 }
 
+/*
+ * #53 / C8 — accent color token table (6 preset M3 accents).
+ *
+ * Clicking a chip sets `data-accent` on <html> (see useAccent.ts) and ONLY the
+ * 4 primary-family tokens below change. surface / --md-secondary-container
+ * (operator keys) / --md-error-container (AC) are NEVER touched, so the accent
+ * is a pure primary-family recolor. Values are hardcoded hex derived from each
+ * seed via @material/material-color-utilities' M3 static role mapping
+ * (light: T40/T100/T90/T10, dark: T80/T20/T30/T90) — NO runtime color
+ * derivation, the library stays out of the bundle (design-review P1).
+ *
+ * Purple = the frozen baseline: its values are byte-identical to the :root /
+ * [data-theme] blocks above, so the default accent causes no visual regression.
+ *
+ * Scheme resolution mirrors the theme's own 3 layers so the accent is correct
+ * no matter how light/dark is reached (forced OR system/OS):
+ *   Layer 1 — bare [data-accent] + [data-accent][data-theme="dark"]: the DARK
+ *             tokens. The 2-attribute selector (0,2,0) also out-specifies the
+ *             OS-light media rule in layer 3, so a FORCED dark beats OS light.
+ *   Layer 2 — [data-accent][data-theme="light"]: the LIGHT tokens for a forced
+ *             light theme (0,2,0 beats layer 1's bare 0,1,0).
+ *   Layer 3 — @media (prefers-color-scheme: light) [data-accent]: the LIGHT
+ *             tokens for SYSTEM theme while the OS prefers light. Placed LAST
+ *             so, at equal (0,1,0) specificity, it beats layer 1's bare rule by
+ *             source order. (System + OS-dark falls through to layer 1.)
+ *
+ * All rules live in <html>'s cascade; they only ever override the 4 tokens.
+ */
+
+/* --- Layer 1: DARK tokens (system/OS-dark baseline + forced dark) --------- */
+[data-accent="purple"],
+[data-accent="purple"][data-theme="dark"] {
+  --md-primary: #d0bcff;
+  --md-on-primary: #381e72;
+  --md-primary-container: #4f378b;
+  --md-on-primary-container: #eaddff;
+}
+[data-accent="blue"],
+[data-accent="blue"][data-theme="dark"] {
+  --md-primary: #abc7ff;
+  --md-on-primary: #002f66;
+  --md-primary-container: #004590;
+  --md-on-primary-container: #d7e2ff;
+}
+[data-accent="green"],
+[data-accent="green"][data-theme="dark"] {
+  --md-primary: #84d6bf;
+  --md-on-primary: #00382d;
+  --md-primary-container: #005142;
+  --md-on-primary-container: #a0f2da;
+}
+[data-accent="rose"],
+[data-accent="rose"][data-theme="dark"] {
+  --md-primary: #ffb0c9;
+  --md-on-primary: #640035;
+  --md-primary-container: #8e004c;
+  --md-on-primary-container: #ffd9e3;
+}
+[data-accent="orange"],
+[data-accent="orange"][data-theme="dark"] {
+  --md-primary: #ffb77f;
+  --md-on-primary: #4e2600;
+  --md-primary-container: #6f3900;
+  --md-on-primary-container: #ffdcc3;
+}
+[data-accent="gray"],
+[data-accent="gray"][data-theme="dark"] {
+  --md-primary: #c7c6c6;
+  --md-on-primary: #303031;
+  --md-primary-container: #464747;
+  --md-on-primary-container: #e3e2e2;
+}
+
+/* --- Layer 2: LIGHT tokens (forced light theme) --------------------------- */
+[data-accent="purple"][data-theme="light"] {
+  --md-primary: #6750a4;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #eaddff;
+  --md-on-primary-container: #21005d;
+}
+[data-accent="blue"][data-theme="light"] {
+  --md-primary: #005cbc;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #d7e2ff;
+  --md-on-primary-container: #001b3f;
+}
+[data-accent="green"][data-theme="light"] {
+  --md-primary: #076b58;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #a0f2da;
+  --md-on-primary-container: #002019;
+}
+[data-accent="rose"][data-theme="light"] {
+  --md-primary: #ae2465;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #ffd9e3;
+  --md-on-primary-container: #3e001e;
+}
+[data-accent="orange"][data-theme="light"] {
+  --md-primary: #914c02;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #ffdcc3;
+  --md-on-primary-container: #2f1500;
+}
+[data-accent="gray"][data-theme="light"] {
+  --md-primary: #5e5e5e;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #e3e2e2;
+  --md-on-primary-container: #1b1c1c;
+}
+
+/* --- Layer 3: LIGHT tokens (system theme + OS prefers light) -------------- */
+/* Last, so at equal (0,1,0) specificity it overrides layer 1's bare rule. */
+@media (prefers-color-scheme: light) {
+  [data-accent="purple"] {
+    --md-primary: #6750a4;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #eaddff;
+    --md-on-primary-container: #21005d;
+  }
+  [data-accent="blue"] {
+    --md-primary: #005cbc;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #d7e2ff;
+    --md-on-primary-container: #001b3f;
+  }
+  [data-accent="green"] {
+    --md-primary: #076b58;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #a0f2da;
+    --md-on-primary-container: #002019;
+  }
+  [data-accent="rose"] {
+    --md-primary: #ae2465;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #ffd9e3;
+    --md-on-primary-container: #3e001e;
+  }
+  [data-accent="orange"] {
+    --md-primary: #914c02;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #ffdcc3;
+    --md-on-primary-container: #2f1500;
+  }
+  [data-accent="gray"] {
+    --md-primary: #5e5e5e;
+    --md-on-primary: #ffffff;
+    --md-primary-container: #e3e2e2;
+    --md-on-primary-container: #1b1c1c;
+  }
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
