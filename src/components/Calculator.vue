@@ -6,6 +6,7 @@ import { useHistory } from '../composables/useHistory';
 import { useHistoryV2 } from '../composables/useHistoryV2';
 import { useMemory } from '../composables/useMemory';
 import { useTheme } from '../composables/useTheme';
+import { useAccent, ACCENT_PRESETS } from '../composables/useAccent';
 
 // The component emits an event whenever a result is computed, so a parent
 // app / test harness can observe calculation outcomes.
@@ -52,6 +53,21 @@ const historyVisible = ref(false);
 // localStorage, and reflects it on <html data-theme>.
 const { mode: themeMode, cycle: cycleTheme, ariaLabel: themeAriaLabel } =
   useTheme();
+
+// --- Accent color: 6 preset M3 accents (issue #53 / C8) --------------------
+// Pure CSS-variable flip: the chip strip sets data-accent on <html> and the
+// App.vue token table overrides ONLY the 4 primary-family tokens. Persisted
+// to localStorage('calc-accent-v1'), independent of calc-theme-v1. Never
+// touches src/lib/*. The strip starts collapsed (0 height, layout identical
+// to the pre-#53 shell) and its open/closed state is intentionally NOT
+// persisted — only the accent selection survives a reload.
+const {
+  accent: accentId,
+  setAccent,
+  isExpanded: accentExpanded,
+  toggleExpanded: toggleAccent,
+  toggleAriaLabel: accentAriaLabel,
+} = useAccent();
 
 // --- Scientific mode (issue #59 / SCI-2) ------------------------------------
 // The ƒ toggle in the top row shows/hides two compact function-key rows
@@ -728,20 +744,104 @@ onBeforeUnmount(() => {
         </div>
 
         <!--
-          Theme toggle, right of the row (mirrors the left history-toggle). A
-          circular icon button cycling light -> dark -> system (B3 / #39). The
-          glyph shows the CURRENT mode; the aria-label names the NEXT action
-          (from useTheme). The choice is persisted to localStorage('calc-theme-v1')
-          and applied as document.documentElement.dataset.theme — a pure CSS-
-          variable flip that does not touch src/lib/*.
+          Right cluster (issue #53 / C8): the accent palette toggle + the
+          theme toggle, adjacent with an 8px gap — mirrors .top-row-left.
+
+          Accent toggle: a 40x40 circular line-SVG PALETTE button (NOT a
+          droplet — design review must-fix #4) that opens/closes the accent
+          chip strip. aria-pressed mirrors the strip state; the aria-label
+          names the NEXT action (展開強調色 / 收合強調色, from useAccent).
+          While the strip is open it carries an active state (primary-
+          container fill + on-primary-container icon) so the expanded
+          trigger is visually distinct. The ::before pseudo expands the hit
+          area to 44x44 (same pattern as .sci-mode-toggle).
         -->
-        <button
-          class="theme-toggle"
-          data-testid="theme-toggle"
-          data-label="theme"
-          @click="cycleTheme()"
-          :aria-label="themeAriaLabel"
-        >{{ themeMode === 'light' ? '☀' : themeMode === 'dark' ? '☾' : 'A' }}</button>
+        <div class="top-row-right">
+          <button
+            class="accent-toggle"
+            :class="{ 'accent-toggle--open': accentExpanded }"
+            data-testid="accent-toggle"
+            data-label="accent"
+            :aria-pressed="accentExpanded"
+            :aria-label="accentAriaLabel"
+            @click="toggleAccent()"
+          >
+            <svg
+              class="accent-icon"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M12 21.5c-5.25 0-9.5-4.25-9.5-9.5S6.75 2.5 12 2.5c5.1 0 9.5 3.4 9.5 7.9 0 2.9-2.35 5.25-5.25 5.25h-2.3c-.95 0-1.7.78-1.7 1.73 0 .44.18.84.47 1.14.3.31.48.72.48 1.17 0 1.05-.85 1.81-1.2 1.81Z"
+              />
+              <circle cx="7.75" cy="13.25" r="1.1" fill="currentColor" stroke="none" />
+              <circle cx="9.5" cy="8.75" r="1.1" fill="currentColor" stroke="none" />
+              <circle cx="14.25" cy="7.75" r="1.1" fill="currentColor" stroke="none" />
+              <circle cx="17" cy="10.75" r="1.1" fill="currentColor" stroke="none" />
+            </svg>
+          </button>
+
+          <!--
+            Theme toggle, right of the row (mirrors the left history-toggle). A
+            circular icon button cycling light -> dark -> system (B3 / #39). The
+            glyph shows the CURRENT mode; the aria-label names the NEXT action
+            (from useTheme). The choice is persisted to localStorage('calc-theme-v1')
+            and applied as document.documentElement.dataset.theme — a pure CSS-
+            variable flip that does not touch src/lib/*.
+          -->
+          <button
+            class="theme-toggle"
+            data-testid="theme-toggle"
+            data-label="theme"
+            @click="cycleTheme()"
+            :aria-label="themeAriaLabel"
+          >{{ themeMode === 'light' ? '☀' : themeMode === 'dark' ? '☾' : 'A' }}</button>
+        </div>
+      </div>
+
+      <!--
+        Accent chip strip (issue #53 / C8): 6 preset M3 accent chips in a
+        collapsible, IN-FLOW row between the top row and the display. Reuses
+        the .memory-row fold mechanism (max-height + opacity + visibility,
+        0.25s): collapsed (default) it is 0 height and the layout is
+        byte-identical to the pre-#53 shell; expanded it pushes the display
+        DOWN in flow — never an absolute overlay (#43 lesson). The open/closed
+        state is NOT persisted (only the accent selection survives a reload).
+        Each chip is a 44x44 hit target carrying a 32px seed dot (::before);
+        the selected chip gets a neutral box-shadow ring + slight scale (NOT
+        outline — outline stays reserved for :focus-visible, must-fix #4).
+      -->
+      <div
+        class="accent-row"
+        data-testid="accent-row"
+        role="group"
+        aria-label="強調色"
+        :class="{ 'accent-row--open': accentExpanded }"
+      >
+        <div class="accent-row-inner">
+          <span class="accent-row-label">強調色</span>
+          <div class="accent-chips">
+            <button
+              v-for="preset in ACCENT_PRESETS"
+              :key="preset.id"
+              class="accent-chip"
+              :class="{ 'accent-chip--selected': accentId === preset.id }"
+              :data-testid="'accent-chip-' + preset.id"
+              :aria-pressed="accentId === preset.id"
+              :aria-label="preset.label"
+              :title="preset.label"
+              :style="{ '--chip-seed': preset.seed }"
+              @click="setAccent(preset.id)"
+            />
+          </div>
+        </div>
       </div>
 
       <!--
@@ -1289,8 +1389,15 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   padding: 0;
   font-size: 0;
-  /* Tonal secondary tint derived from --md-primary (#d0bcff) at low alpha. */
-  background: rgba(208, 188, 255, 0.12);
+  /* P2 / AC7: tonal primary tint via color-mix (was hardcoded
+     rgba(208,188,255,...) which leaked the default purple after an accent
+     change). DARK-scheme base is RAISED 12% -> 18% (design review must-fix
+     #4: a 12% tint on a dark surface is nearly invisible — the chevron read
+     gray even when the accent was blue); the light-scheme rules below keep
+     the frozen 12%/22% so the approved light look is unchanged. The chevron
+     STROKE already rides var(--md-primary), so both tint and stroke follow
+     the accent. */
+  background: color-mix(in srgb, var(--md-primary) 18%, transparent);
   color: var(--md-primary);
   border: none;
   cursor: pointer;
@@ -1302,7 +1409,26 @@ onBeforeUnmount(() => {
 }
 
 .fold-toggle:hover {
-  background: rgba(208, 188, 255, 0.22);
+  background: color-mix(in srgb, var(--md-primary) 28%, transparent);
+}
+
+/* Light scheme (OS-light without a forced dark, OR forced light): restore
+   the frozen 12% / 22% tints. Mirrors the app's theme resolution — the
+   :not([data-theme="dark"]) guard keeps a FORCED dark winning over an
+   OS-light preference, exactly like the [data-theme] token layers. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .fold-toggle {
+    background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+  }
+  :root:not([data-theme="dark"]) .fold-toggle:hover {
+    background: color-mix(in srgb, var(--md-primary) 22%, transparent);
+  }
+}
+[data-theme="light"] .fold-toggle {
+  background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+}
+[data-theme="light"] .fold-toggle:hover {
+  background: color-mix(in srgb, var(--md-primary) 22%, transparent);
 }
 
 .chevron {
@@ -1493,10 +1619,16 @@ button.ac {
   color: var(--md-on-error-container);
 }
 
-/* equals: filled primary container with on-primary-container text. */
+/* equals: filled PRIMARY with on-primary text (design review must-fix #3 /
+   AC6 — was primary-container, which lost ALL button hierarchy on the gray
+   accent (1.00:1 against the operator keys in dark) and was weight-asymmetric
+   across themes). This remap applies to EVERY accent incl. the default
+   purple; stays a single grid cell (P6 full-width = is out of scope). The
+   existing :focus-visible rule already carries outline-offset: 2px, which
+   keeps the ring legible on the now-saturated fill. */
 button.eq {
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
+  background: var(--md-primary);
+  color: var(--md-on-primary);
   font-weight: 600;
 }
 
@@ -1522,9 +1654,18 @@ button[data-label="( )"] {
 }
 
 /* Left cluster of the top row (issue #59): history toggle + ƒ sci-mode toggle,
-   adjacent with an 8px gap (decision 1 of the design fragment). The theme
-   toggle stays pinned right by .top-row's space-between. */
+   adjacent with an 8px gap (decision 1 of the design fragment). The right
+   cluster is pinned right by .top-row's space-between. */
 .top-row-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Right cluster of the top row (issue #53 / C8): accent palette toggle +
+   theme toggle, adjacent with an 8px gap — mirrors .top-row-left so the two
+   sides read symmetrically ([history][ƒ] vs [accent][theme]). */
+.top-row-right {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1666,6 +1807,184 @@ button[data-label="( )"] {
   background: var(--md-sc-high);
 }
 
+/* --- Accent palette toggle (issue #53 / C8) -------------------------------
+ * 40x40 circular icon button in .top-row-right, next to the theme toggle.
+ * Tonal like the history/ƒ/theme toggles; while the chip strip is OPEN it
+ * switches to a primary-container fill (with on-primary-container icon) so
+ * the expanded trigger is visually distinct (design review must-fix #4).
+ * The ::before pseudo expands the hit area to 44x44 while the visual stays
+ * 40x40 — same pattern as .sci-mode-toggle (a11y AC9). */
+.accent-toggle {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  aspect-ratio: auto;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 0;
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 30;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+/* Hit-area inflator: 44x44 centered on the 40x40 visual circle. Positioned
+   (not in flow) so it never shifts the layout. */
+.accent-toggle::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+.accent-toggle:hover {
+  background: var(--md-sc-high);
+}
+
+/* Expanded (active) state: primary-container fill + on-primary-container
+   icon. The icon follows the accent because the container tokens do. */
+.accent-toggle--open {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.accent-toggle--open:hover {
+  background: var(--md-primary-container);
+}
+
+.accent-icon {
+  display: block;
+}
+
+/* --- Accent chip strip (issue #53 / C8) -----------------------------------
+ * Collapsible row between the top row and the display. SAME fold mechanism
+ * as .memory-row: max-height + opacity + visibility, 0.25s. Collapsed
+ * (default) it is 0 height with no margin, so the shell layout is
+ * byte-identical to the pre-#53 build; expanded it pushes the display DOWN
+ * in normal flow — never an absolute overlay (#43 lesson). The open/closed
+ * state is component state, NOT persisted (only the accent selection is). */
+.accent-row {
+  display: flex;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  /* visibility (not just opacity) so the folded chips leave the tab order
+     AND assistive tech — opacity:0 buttons stay focusable. Flips AFTER the
+     collapse finishes so the slide-out still animates; back instantly on
+     open. Identical to .memory-row. */
+  visibility: hidden;
+  transition: max-height 0.25s ease, opacity 0.25s ease,
+    visibility 0s linear 0.25s;
+}
+
+.accent-row--open {
+  /* Open content: label (~17px line) + 8px gap + 44px chip row = ~69px;
+     the 96px ceiling is generous but fixed-size (the chip row never wraps —
+     see .accent-chips), so it can never clip. margin-bottom 10px matches
+     the keypad's row gap so the row reads as part of the uniform grid. */
+  max-height: 96px;
+  opacity: 1;
+  margin-bottom: 10px;
+  visibility: visible;
+  transition: max-height 0.25s ease, opacity 0.25s ease, visibility 0s;
+}
+
+.accent-row-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+/* 強調色 label above the chips (mockup frame 2/3). Small, muted, matching
+   the .history-title typography family. */
+.accent-row-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--md-on-surface-variant);
+}
+
+/* Chip row: 6 chips, SINGLE LINE, never wraps. The shell content width is
+   308px (340 - 2x16 padding); 6 x 44px = 264px + 5 x 8px gaps = 304px fits
+   with 4px to spare, so there is no orphan-wrap at 390px viewport (design
+   review must-fix #1 — the 7th custom chip that caused the wrap is deferred
+   to v1.1, P1). */
+.accent-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Each chip: a 44x44 hit target carrying a 32px seed dot (::before). The
+   seed color rides in as the --chip-seed custom property from the template.
+   EVERY chip gets a thin inner border (design review must-fix #3) so dark
+   seeds (e.g. gray #757575) never melt into the dark shell. */
+.accent-chip {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  aspect-ratio: auto;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 0;
+  background: transparent;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.accent-chip::before {
+  content: '';
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--chip-seed);
+  /* Thin inner border on EVERY chip — keeps low-contrast seeds visible. */
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--md-on-surface) 20%, transparent);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+/* Hover scale applies to UNSELECTED chips only — the plain :hover rule
+   (specificity 0,2,1) would otherwise override --selected (0,1,1) and shrink
+   the selected chip 1.08→1.06 on hover (both reviewers' nit). */
+.accent-chip:not(.accent-chip--selected):hover::before {
+  transform: scale(1.06);
+}
+
+/* a11y (agy review must-fix): .accent-row clips with overflow:hidden (the fold
+   mechanism) and the chips sit flush against it, so the global :focus-visible
+   ring (outline-offset:2px extends 4px OUT) is cut off on the bottom/left.
+   Insetting the ring keeps the full keyboard-focus indicator visible with zero
+   layout change (outline follows the 50% border-radius → a neat inner circle). */
+.accent-chip:focus-visible {
+  outline-offset: -2px;
+}
+
+/* SELECTED state (design review must-fix #4 / AC4): a neutral
+   var(--md-on-surface) ring via BOX-SHADOW — NOT outline, so the global
+   :focus-visible outline (reserved for keyboard focus) never fights it —
+   plus a slight scale. The ring uses the shell background color as a 2px
+   separator so it reads on every seed in both themes. */
+.accent-chip--selected::before {
+  box-shadow: inset 0 0 0 1px
+      color-mix(in srgb, var(--md-on-surface) 20%, transparent),
+    0 0 0 2px var(--md-sc-low), 0 0 0 4px var(--md-on-surface);
+  transform: scale(1.08);
+}
+
 /* --- Stage: the keyboard sits in normal flow and defines the stage's height
      (so the shell background always covers all 6 button rows). The history
      panel overlays the same space while hidden/animating. Opening history
@@ -1743,7 +2062,8 @@ button[data-label="( )"] {
 }
 
 .history-chevron:hover {
-  background: rgba(208, 188, 255, 0.16);
+  /* P2 / AC7: was rgba(208,188,255,0.16) — hardcoded default purple. */
+  background: color-mix(in srgb, var(--md-primary) 16%, transparent);
 }
 
 .history-title {
@@ -1774,7 +2094,8 @@ button[data-label="( )"] {
   gap: 2px;
   padding: 8px 10px 10px;
   margin-bottom: 6px;
-  background: rgba(208, 188, 255, 0.10);
+  /* P2 / AC7: was rgba(208,188,255,0.10) — hardcoded default purple. */
+  background: color-mix(in srgb, var(--md-primary) 10%, transparent);
   border-radius: 12px;
 }
 
@@ -1811,7 +2132,8 @@ button[data-label="( )"] {
 }
 
 .history-item:hover {
-  background: rgba(208, 188, 255, 0.12);
+  /* P2 / AC7: was rgba(208,188,255,0.12) — hardcoded default purple. */
+  background: color-mix(in srgb, var(--md-primary) 12%, transparent);
 }
 
 .history-empty {
