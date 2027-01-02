@@ -246,3 +246,96 @@ describe('useHistoryV2 — backward compatibility', () => {
     expect(dataLine).toContain('"6"');
   });
 });
+
+// --- SCI-4（issue #61）：科學表達式進歷史 -----------------------------------
+
+describe('useHistoryV2 — SCI-4 科學條目', () => {
+  // #7：記錄科學條目會同時寫入 v1 字串陣列（payload 格式不變）與 v2 時間戳 map。
+  it('#7: 記錄 sin(30) = 0.5 會雙寫 v1 清單與 v2 時間戳 map', () => {
+    const history = useHistoryV2();
+    history.record('sin(30) = 0.5');
+
+    // v1 payload：JSON 字串陣列（frozen 契約，格式不得改變）。
+    const v1Raw = window.localStorage.getItem(STORAGE_KEY);
+    expect(v1Raw).not.toBeNull();
+    expect(JSON.parse(v1Raw as string)).toEqual(['sin(30) = 0.5']);
+
+    // v2 map：同一條目帶 ISO-8601 時間戳（獨立 key，不改寫 v1 payload）。
+    const v2Raw = window.localStorage.getItem(TIMESTAMP_KEY);
+    expect(v2Raw).not.toBeNull();
+    const map = JSON.parse(v2Raw as string) as Record<string, string>;
+    expect(map['sin(30) = 0.5']).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+  });
+
+  // #8：模擬重新載入——新的 composable 實例從兩個 storage key 還原條目與時間戳。
+  it('#8: 重新載入後科學條目與時間戳都還在（v1+v2 持久化）', () => {
+    const first = useHistoryV2();
+    first.record('sin(30) = 0.5');
+    first.record('log(100) = 2');
+
+    // 重新載入（等同 reload）：從 localStorage 讀回最新在前的清單。
+    const second = useHistoryV2();
+    expect(second.entries.value).toEqual(['log(100) = 2', 'sin(30) = 0.5']);
+    expect(second.timestamps.value['sin(30) = 0.5']).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/,
+    );
+    expect(second.timestamps.value['log(100) = 2']).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/,
+    );
+  });
+
+  // #9：搜尋是 case-insensitive 子字比對，'sin' 與 'SIN' 都要命中科學條目。
+  it('#9: 搜尋 sin / SIN（不分大小寫）命中 sin(30) = 0.5', () => {
+    const history = useHistoryV2();
+    history.record('sin(30) = 0.5');
+    history.record('5 + 3 = 8');
+
+    history.searchTerm.value = 'sin';
+    expect(history.filteredEntries.value).toEqual(['sin(30) = 0.5']);
+
+    history.searchTerm.value = 'SIN';
+    expect(history.filteredEntries.value).toEqual(['sin(30) = 0.5']);
+
+    // 清空搜尋字會還原完整清單。
+    history.searchTerm.value = '';
+    expect(history.filteredEntries.value).toHaveLength(2);
+  });
+
+  // #10：splitEntry 以最後一個 " = " 切欄——'sin(30) = 0.5' 的 expression 是
+  // 'sin(30)'（含括號原樣保留）、result 是 '0.5'，CSV 兩欄都完整。
+  it('#10: CSV 將 sin(30) = 0.5 正確切成 expression 與 result 兩欄', async () => {
+    const history = useHistoryV2();
+    history.record('sin(30) = 0.5');
+
+    const { ok, csv } = await runExport(history);
+    expect(ok).toBe(true);
+    expect(csv).not.toBeNull();
+
+    const body = csv!.slice(1); // 去掉 BOM
+    const dataLine = body.split('\n')[1];
+    // expression 欄含括號原樣輸出；result 欄是 0.5。
+    expect(dataLine).toContain('"sin(30)"');
+    expect(dataLine).toContain(',"0.5"');
+    // 欄位數正確：timestamp、expression、result 三欄（以 "," 分隔）。
+    expect(dataLine.split('","')).toHaveLength(3);
+  });
+
+  // #11：csvField 對含逗號／引號的表達式正確 escape——引號翻倍、整欄包引號，
+  // 未來多引數函式（如 f(1, "x")）不會裂欄。
+  it('#11: CSV escape 含逗號與引號的表達式（引號翻倍、不裂欄）', async () => {
+    const history = useHistoryV2();
+    // 直接記錄一列含逗號與雙引號的未來型條目（多引數函式）。
+    history.record('f(1, "x") = 2');
+
+    const { ok, csv } = await runExport(history);
+    expect(ok).toBe(true);
+
+    const body = csv!.slice(1);
+    const dataLine = body.split('\n')[1];
+    // 逗號與引號都被包在一對引號內；內部引號以 "" 翻倍。
+    expect(dataLine).toContain('"f(1, ""x"")"');
+    expect(dataLine).toContain(',"2"');
+    // 仍是三欄：timestamp、expression、result。
+    expect(dataLine.split('","')).toHaveLength(3);
+  });
+});
